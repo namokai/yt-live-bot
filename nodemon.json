@@ -1,0 +1,5 @@
+{
+  "watch": ["index.js", "utils/", "commands/"],
+  "ext": "js,json",
+  "ignore": ["logs/*", "status.json"]
+}
