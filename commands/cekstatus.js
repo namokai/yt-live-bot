@@ -14,8 +14,14 @@ module.exports = {
       return interaction.reply('⚠️ Status belum tersedia.');
     }
 
-    const status = JSON.parse(fs.readFileSync(statusPath));
-    
+    let status;
+    try {
+      status = JSON.parse(fs.readFileSync(statusPath));
+    } catch (err) {
+      console.error('❌ Gagal membaca status.json:', err.message);
+      return interaction.reply('⚠️ Gagal membaca status. Coba lagi nanti.');
+    }
+
     const liveList = Object.entries(status)
       .filter(([_, data]) => data.liveId)
       .map(([channelId, data]) => {

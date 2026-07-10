@@ -25,7 +25,13 @@ module.exports = {
       return interaction.reply('📭 Tidak ada log untuk hari ini.');
     }
 
-    const logs = JSON.parse(fs.readFileSync(logPath));
+    let logs;
+    try {
+      logs = JSON.parse(fs.readFileSync(logPath));
+    } catch (err) {
+      console.error('❌ Gagal membaca file log:', err.message);
+      return interaction.reply('⚠️ Gagal membaca log. Coba lagi nanti.');
+    }
     const filtered = kategori ? logs.filter(log => log.type === kategori) : logs;
 
     if (filtered.length === 0) {
@@ -34,7 +40,7 @@ module.exports = {
 
     const preview = filtered
       .slice(0, 10)
-      .map(log => `• [${log.type.toUpperCase()}] ${log.channelName} – ${log.title}`)
+      .map(log => `• [${(log.type || 'unknown').toUpperCase()}] ${log.channelName} – ${log.title}`)
       .join('\n');
 
     return interaction.reply(`📋 **Log Hari Ini:**\n${preview}`);
