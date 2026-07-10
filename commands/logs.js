@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { SlashCommandBuilder } = require('discord.js');
+const { readJsonSafe } = require('../utils/jsonFile');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -25,7 +26,7 @@ module.exports = {
       return interaction.reply('📭 Tidak ada log untuk hari ini.');
     }
 
-    const logs = JSON.parse(fs.readFileSync(logPath));
+    const logs = readJsonSafe(logPath, []);
     const filtered = kategori ? logs.filter(log => log.type === kategori) : logs;
 
     if (filtered.length === 0) {

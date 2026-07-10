@@ -2,6 +2,8 @@ const fs = require('fs');
 const path = require('path');
 const { SlashCommandBuilder } = require('discord.js');
 const { youtubeChannels } = require('../utils/channels'); // ⬅️ ini penting
+const { readJsonSafe } = require('../utils/jsonFile');
+const { youtubeWatchUrl } = require('../utils/youtube');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -14,14 +16,14 @@ module.exports = {
       return interaction.reply('⚠️ Status belum tersedia.');
     }
 
-    const status = JSON.parse(fs.readFileSync(statusPath));
-    
+    const status = readJsonSafe(statusPath, {});
+
     const liveList = Object.entries(status)
       .filter(([_, data]) => data.liveId)
       .map(([channelId, data]) => {
         const channelInfo = youtubeChannels.find(c => c.id === channelId);
         const name = channelInfo ? channelInfo.name : 'Unknown Channel';
-        return `🔴 **${name}**: https://www.youtube.com/watch?v=${data.liveId}`;
+        return `🔴 **${name}**: ${youtubeWatchUrl(data.liveId)}`;
       });
 
     if (liveList.length === 0) {

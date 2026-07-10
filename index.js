@@ -1,15 +1,13 @@
-const { Client, GatewayIntentBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
-const fetch = require('node-fetch');
-const fs = require('fs');
+const { Client, GatewayIntentBits } = require('discord.js');
 const { appendToLog } = require('./utils/logger');
+const { fetchYouTube, getChannelAvatar, youtubeWatchUrl } = require('./utils/youtube');
+const { readJsonSafe, writeJson } = require('./utils/jsonFile');
+const { buildVideoNotification } = require('./utils/notifier');
 
 require('dotenv').config();
 
-const path = require('path');
-
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
-const YT_API_KEY = process.env.YT_API_KEY;
 const DISCORD_CHANNEL_ID = process.env.DISCORD_CHANNEL_ID;
 const STATUS_FILE = 'status.json';
 
@@ -17,28 +15,10 @@ const STATUS_FILE = 'status.json';
 const { youtubeChannels } = require('./utils/channels');
 
 
-let status = {};
-try {
-  status = JSON.parse(fs.readFileSync(STATUS_FILE));
-} catch {
-  status = {};
-}
+let status = readJsonSafe(STATUS_FILE, {});
 
 function saveStatus() {
-  fs.writeFileSync(STATUS_FILE, JSON.stringify(status, null, 2));
-}
-
-// ✅ Tambahkan di sini!
-const channelAvatars = {};
-
-async function getChannelAvatar(channelId) {
-  if (channelAvatars[channelId]) return channelAvatars[channelId];
-  const url = `https://www.googleapis.com/youtube/v3/channels?part=snippet&id=${channelId}&key=${YT_API_KEY}`;
-  const res = await fetch(url);
-  const data = await res.json();
-  const avatar = data.items?.[0]?.snippet?.thumbnails?.default?.url || null;
-  channelAvatars[channelId] = avatar;
-  return avatar;
+  writeJson(STATUS_FILE, status);
 }
 
 async function checkChannel(channelObj) {
@@ -48,9 +28,9 @@ async function checkChannel(channelObj) {
 
   try {
     // LIVE
-    const liveUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&channelId=${channelId}&type=video&eventType=live&key=${YT_API_KEY}`;
-    const liveRes = await fetch(liveUrl);
-    const liveData = await liveRes.json();
+    const liveData = await fetchYouTube('search', {
+      part: 'snippet', channelId, type: 'video', eventType: 'live',
+    });
 
     if (liveData.items && liveData.items.length > 0) {
       const liveVideo = liveData.items[0];
@@ -63,35 +43,30 @@ async function checkChannel(channelObj) {
         const title = liveVideo.snippet.title;
         const thumbnail = liveVideo.snippet.thumbnails.medium.url;
 
-        const embed = new EmbedBuilder()
-          .setColor(0xff0000)
-          .setTitle(`🔴 ${title}`)
-          .setURL(`https://www.youtube.com/watch?v=${videoId}`)
-          .setAuthor({ name: channelObj.name, iconURL: await getChannelAvatar(channelId) })
-          .setThumbnail(thumbnail)
-          .setDescription(`📡 ${channelObj.name} is **LIVE now!**\n\n${liveVideo.snippet.description}`)
-          .setTimestamp(new Date())
-          .setFooter({ text: 'YouTube Live Notifier' });
-
-        const button = new ButtonBuilder()
-          .setLabel('▶️ Tonton Sekarang')
-          .setStyle(ButtonStyle.Link)
-          .setURL(`https://www.youtube.com/watch?v=${videoId}`);
-
-        const row = new ActionRowBuilder().addComponents(button);
+        const message = buildVideoNotification({
+          color: 0xff0000,
+          title: `🔴 ${title}`,
+          url: youtubeWatchUrl(videoId),
+          thumbnail,
+          authorName: channelObj.name,
+          authorIcon: await getChannelAvatar(channelId),
+          description: `📡 ${channelObj.name} is **LIVE now!**\n\n${liveVideo.snippet.description}`,
+          timestamp: new Date(),
+          footerText: 'YouTube Live Notifier',
+          buttonLabel: '▶️ Tonton Sekarang',
+        });
 
         try{
         await discordChannel.send({
           content: `🔴 **${channelObj.name}** sedang LIVE!`,
-          embeds: [embed],
-          components: [row],
+          ...message,
         });
         appendToLog({
         type: 'live',
         channelName: channelObj.name,
         videoId,
         title,
-        url: `https://www.youtube.com/watch?v=${videoId}`
+        url: youtubeWatchUrl(videoId)
         });
 
         console.log(`✅ Berhasil kirim embed LIVE ${channelObj.name}`);
@@ -103,16 +78,17 @@ async function checkChannel(channelObj) {
     }
 
     // UPCOMING
-    const upcomingUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&channelId=${channelId}&type=video&eventType=upcoming&key=${YT_API_KEY}`;
-    const upcomingRes = await fetch(upcomingUrl);
-    const upcomingData = await upcomingRes.json();
+    const upcomingData = await fetchYouTube('search', {
+      part: 'snippet', channelId, type: 'video', eventType: 'upcoming',
+    });
 
     if (upcomingData.items && upcomingData.items.length > 0) {
       const upcoming = upcomingData.items[0];
       const videoId = upcoming.id.videoId;
 
-      const detailRes = await fetch(`https://www.googleapis.com/youtube/v3/videos?part=liveStreamingDetails&id=${videoId}&key=${YT_API_KEY}`);
-      const detailData = await detailRes.json();
+      const detailData = await fetchYouTube('videos', {
+        part: 'liveStreamingDetails', id: videoId,
+      });
       const video = detailData.items[0];
       if (!video) return;
 
@@ -126,34 +102,29 @@ async function checkChannel(channelObj) {
         status[channelId] = { ...status[channelId], scheduledId: videoId };
         saveStatus();
 
-        const embed = new EmbedBuilder()
-          .setColor(0xffff00)
-          .setTitle(`🕒 Jadwal Live: ${upcoming.snippet.title}`)
-          .setURL(`https://www.youtube.com/watch?v=${videoId}`)
-          .setThumbnail(upcoming.snippet.thumbnails.medium.url)
-          .setAuthor({ name: channelObj.name, iconURL: await getChannelAvatar(channelId) })
-          .setDescription(`📅 **${channelObj.name}** akan live dalam ${Math.round(diffMinutes)} menit!`)
-          .setTimestamp(scheduledTime)
-          .setFooter({ text: 'YouTube Schedule Notifier' });
-
-        const button = new ButtonBuilder()
-          .setLabel('🔔 Tonton Nanti')
-          .setStyle(ButtonStyle.Link)
-          .setURL(`https://www.youtube.com/watch?v=${videoId}`);
-
-        const row = new ActionRowBuilder().addComponents(button);
+        const message = buildVideoNotification({
+          color: 0xffff00,
+          title: `🕒 Jadwal Live: ${upcoming.snippet.title}`,
+          url: youtubeWatchUrl(videoId),
+          thumbnail: upcoming.snippet.thumbnails.medium.url,
+          authorName: channelObj.name,
+          authorIcon: await getChannelAvatar(channelId),
+          description: `📅 **${channelObj.name}** akan live dalam ${Math.round(diffMinutes)} menit!`,
+          timestamp: scheduledTime,
+          footerText: 'YouTube Schedule Notifier',
+          buttonLabel: '🔔 Tonton Nanti',
+        });
 
         await discordChannel.send({
           content: `${mentionRole} 🗓️ Jadwal Live dari **${channelObj.name}**`,
-          embeds: [embed],
-          components: [row],
+          ...message,
         });
         appendToLog({
         type: 'upcoming',
         channelName: channelObj.name,
         videoId,
         title: upcoming.snippet.title,
-        url: `https://www.youtube.com/watch?v=${videoId}`
+        url: youtubeWatchUrl(videoId)
         });
 
         console.log(`✅ Berhasil kirim embed UPCOMING ${channelObj.name}`);
@@ -161,9 +132,9 @@ async function checkChannel(channelObj) {
     }
 
     // UPLOAD
-    const latestUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&channelId=${channelId}&type=video&order=date&maxResults=1&key=${YT_API_KEY}`;
-    const latestRes = await fetch(latestUrl);
-    const latestData = await latestRes.json();
+    const latestData = await fetchYouTube('search', {
+      part: 'snippet', channelId, type: 'video', order: 'date', maxResults: 1,
+    });
 
     if (latestData.items && latestData.items.length > 0) {
       const latest = latestData.items[0];
@@ -174,34 +145,29 @@ async function checkChannel(channelObj) {
         status[channelId] = { ...status[channelId], latestUploadId: videoId };
         saveStatus();
 
-        const embed = new EmbedBuilder()
-          .setColor(0x00aaff)
-          .setTitle(`🎥 Video Baru: ${latest.snippet.title}`)
-          .setURL(`https://www.youtube.com/watch?v=${videoId}`)
-          .setThumbnail(latest.snippet.thumbnails.medium.url)
-          .setAuthor({ name: channelObj.name, iconURL: await getChannelAvatar(channelId) })
-          .setDescription(`✨ **${channelObj.name}** baru saja mengupload video!`)
-          .setTimestamp(new Date(latest.snippet.publishedAt))
-          .setFooter({ text: 'YouTube Upload Notifier' });
-
-        const button = new ButtonBuilder()
-          .setLabel('▶️ Tonton Video')
-          .setStyle(ButtonStyle.Link)
-          .setURL(`https://www.youtube.com/watch?v=${videoId}`);
-
-        const row = new ActionRowBuilder().addComponents(button);
+        const message = buildVideoNotification({
+          color: 0x00aaff,
+          title: `🎥 Video Baru: ${latest.snippet.title}`,
+          url: youtubeWatchUrl(videoId),
+          thumbnail: latest.snippet.thumbnails.medium.url,
+          authorName: channelObj.name,
+          authorIcon: await getChannelAvatar(channelId),
+          description: `✨ **${channelObj.name}** baru saja mengupload video!`,
+          timestamp: new Date(latest.snippet.publishedAt),
+          footerText: 'YouTube Upload Notifier',
+          buttonLabel: '▶️ Tonton Video',
+        });
 
         await discordChannel.send({
           content: `🆕 Upload baru dari **${channelObj.name}**`,
-          embeds: [embed],
-          components: [row],
+          ...message,
         });
         appendToLog({
         type: 'upload',
         channelName: channelObj.name,
         videoId,
         title: latest.snippet.title,
-        url: `https://www.youtube.com/watch?v=${videoId}`
+        url: youtubeWatchUrl(videoId)
         });
 
         console.log(`✅ Berhasil kirim embed UPLOAD ${channelObj.name}`);
